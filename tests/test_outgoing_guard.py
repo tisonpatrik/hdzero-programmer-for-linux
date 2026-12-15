@@ -17,6 +17,7 @@ from hdzero_linux.simulator import SimulatedProgrammer, simulated_link
 from hdzero_linux.vtx_flash import (
     FLASH_SIZE,
     JEDEC_ID_FRAME,
+    READ_ONLY_POLICY,
     OutgoingGuard,
     UnsafeCommandError,
     detect_vtx,
@@ -47,12 +48,12 @@ def test_everything_a_full_backup_sends_is_allowed() -> None:
     link = simulated_link(programmer)
     detect_vtx(link)
     read_flash(link, lambda _address: None)
-    feed(OutgoingGuard(), programmer.sent)
+    feed(OutgoingGuard(READ_ONLY_POLICY), programmer.sent)
 
 
 @pytest.mark.parametrize("opcode", sorted(STATE_CHANGING_OPCODES))
 def test_state_changing_opcodes_never_pass(opcode: int) -> None:
-    guard = OutgoingGuard()
+    guard = OutgoingGuard(READ_ONLY_POLICY)
     chip_select, first_spi_packet = spi_packets(bytes((opcode, 0x00, 0x00, 0x00)))
     guard.check(chip_select)
     with pytest.raises(UnsafeCommandError):
@@ -62,7 +63,9 @@ def test_state_changing_opcodes_never_pass(opcode: int) -> None:
 def test_the_whole_page_buffer_in_one_write_is_refused() -> None:
     # This is what stalled the CH341: 301 bytes written before any answer was read.
     with pytest.raises(UnsafeCommandError, match="at most 32"):
-        OutgoingGuard().check(spi_stream_packets(page_read_frame(0), msb_first=True))
+        OutgoingGuard(READ_ONLY_POLICY).check(
+            spi_stream_packets(page_read_frame(0), msb_first=True)
+        )
 
 
 @pytest.mark.parametrize(
@@ -81,7 +84,7 @@ def test_the_whole_page_buffer_in_one_write_is_refused() -> None:
 )
 def test_unknown_packets_never_pass(packet: bytes) -> None:
     with pytest.raises(UnsafeCommandError):
-        OutgoingGuard().check(packet)
+        OutgoingGuard(READ_ONLY_POLICY).check(packet)
 
 
 @pytest.mark.parametrize(
@@ -94,7 +97,7 @@ def test_unknown_packets_never_pass(packet: bytes) -> None:
     ],
 )
 def test_only_spi_data_passes_while_chip_select_is_low(packet: bytes) -> None:
-    guard = OutgoingGuard()
+    guard = OutgoingGuard(READ_ONLY_POLICY)
     guard.check(CS_ASSERT_PACKET)
     with pytest.raises(UnsafeCommandError):
         guard.check(packet)
@@ -112,11 +115,11 @@ def test_only_spi_data_passes_while_chip_select_is_low(packet: bytes) -> None:
 )
 def test_malformed_read_frames_never_pass(frame: bytes) -> None:
     with pytest.raises(UnsafeCommandError):
-        feed(OutgoingGuard(), spi_packets(frame))
+        feed(OutgoingGuard(READ_ONLY_POLICY), spi_packets(frame))
 
 
 def test_chip_select_release_always_passes_and_resets_the_frame() -> None:
-    guard = OutgoingGuard()
+    guard = OutgoingGuard(READ_ONLY_POLICY)
     feed(guard, spi_packets(JEDEC_ID_FRAME)[:1])
     guard.check(CS_RELEASE)
     guard.check(CS_RELEASE)

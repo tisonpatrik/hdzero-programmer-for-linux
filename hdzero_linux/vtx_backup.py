@@ -40,6 +40,7 @@ from hdzero_linux.vtx_flash import (
     FLASH_SIZE,
     MSB_FIRST,
     PAGE_SIZE,
+    READ_ONLY_POLICY,
     TARGET_ID_ADDRESS,
     VTX_FLASH_CHIPS,
     Link,
@@ -141,25 +142,32 @@ def summarize_image(image: bytes) -> None:
     )
 
 
-def save_backup(image: bytes, chip: int) -> Path:
+def save_backup(image: bytes, chip: int, label: str = "") -> Path:
+    """Write image to backups/; never overwrites an existing file."""
     BACKUP_DIR.mkdir(exist_ok=True)
-    path = BACKUP_DIR / f"vtx-{chip:06X}-{timestamp()}.bin"
-    path.write_bytes(image)
+    suffix = f"-{label}" if label else ""
+    path = BACKUP_DIR / f"vtx-{chip:06X}-{timestamp()}{suffix}.bin"
+    with path.open("xb") as backup_file:
+        backup_file.write(image)
     return path
 
 
-def backup(link: Link, chip: int, *, dry_run: bool) -> int:
+def read_flash_twice(link: Link) -> bytes:
+    """The whole flash, read twice; raises ProtocolError unless both reads agree."""
     print("Reading the flash, pass 1 of 2 ...")
     first = read_flash(link, show_progress)
     print("Reading the flash, pass 2 of 2 ...")
     second = read_flash(link, show_progress)
     if first != second:
         differing = sum(a != b for a, b in zip(first, second, strict=True))
-        print(
-            f"The two reads differ in {differing} bytes; nothing saved. Check the connection."
-        )
-        return 1
+        msg = f"the two reads differ in {differing} bytes; check the connection"
+        raise ProtocolError(msg)
     print("Both reads are identical.")
+    return first
+
+
+def backup(link: Link, chip: int, *, dry_run: bool) -> int:
+    first = read_flash_twice(link)
     summarize_image(first)
     if dry_run:
         print("Dry run: nothing saved.")
@@ -198,21 +206,34 @@ def run_dry(command: str) -> int:
     return status
 
 
-def run_hardware(command: str) -> int:
+def find_supported_programmer() -> usb.core.Device | None:
+    """The programmer, after printing its details; None if its chip is not covered."""
     device = find_programmer()
     info = read_info(device)
     print_info(info)
-    if command == "info":
-        return 0
     if not chip_version_supported(info.chip_version):
         print("Stopping: this chip version is not covered by the verified protocol.")
-        return 1
-    trace_path = LOG_DIR / f"usb-trace-{timestamp()}.log"
+        return None
+    return device
+
+
+def new_trace_path() -> Path:
     LOG_DIR.mkdir(exist_ok=True)
-    print(f"USB trace: {trace_path}")
-    with trace_path.open("a", encoding="utf-8") as trace_file:
+    path = LOG_DIR / f"usb-trace-{timestamp()}.log"
+    print(f"USB trace: {path}")
+    return path
+
+
+def run_hardware(command: str) -> int:
+    if command == "info":
+        print_info(read_info(find_programmer()))
+        return 0
+    device = find_supported_programmer()
+    if device is None:
+        return 1
+    with new_trace_path().open("a", encoding="utf-8") as trace_file:
         trace = make_trace(trace_file)
-        link = open_link(device, trace)
+        link = open_link(device, trace, READ_ONLY_POLICY)
         try:
             return run_on_link(link, command, dry_run=False)
         finally:

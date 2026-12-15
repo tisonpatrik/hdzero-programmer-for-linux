@@ -73,7 +73,7 @@ def test_every_answer_is_read_before_the_next_packet() -> None:
         steps.append("in")
         return link.read(size)
 
-    read_page(Link(write=write, read=read, close=link.close), 0)
+    read_page(Link(write=write, read=read, close=link.close, policy=link.policy), 0)
     assert steps == ["ctl", "ctl"] + ["A8", "in"] * 9 + ["ctl", "ctl"]
 
 
@@ -145,7 +145,10 @@ def test_chip_select_is_released_when_the_response_is_short() -> None:
     programmer = make_programmer()
     link = simulated_link(programmer)
     truncated = Link(
-        write=link.write, read=lambda size: link.read(size)[:-1], close=link.close
+        write=link.write,
+        read=lambda size: link.read(size)[:-1],
+        close=link.close,
+        policy=link.policy,
     )
     with pytest.raises(ProtocolError):
         read_jedec_id(truncated)
@@ -181,7 +184,12 @@ def test_first_error_survives_a_failed_chip_select_release() -> None:
             raise ProtocolError(msg)
         link.write(packet)
 
-    broken = Link(write=write, read=lambda size: link.read(size)[:-1], close=link.close)
+    broken = Link(
+        write=write,
+        read=lambda size: link.read(size)[:-1],
+        close=link.close,
+        policy=link.policy,
+    )
     with pytest.raises(ProtocolError, match="release failed") as caught:
         read_jedec_id(broken)
     assert "expected 6 bytes" in str(caught.value.__context__)

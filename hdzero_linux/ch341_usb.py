@@ -17,7 +17,7 @@ from hdzero_linux.ch341_protocol import (
     VENDOR_ID,
     VERSION_LENGTH,
 )
-from hdzero_linux.vtx_flash import Link, OutgoingGuard
+from hdzero_linux.vtx_flash import FramePolicy, Link, OutgoingGuard
 
 TIMEOUT_MS = 1000
 
@@ -68,11 +68,11 @@ def read_info(device: usb.core.Device) -> ProgrammerInfo:
     )
 
 
-def open_link(device: usb.core.Device, trace: Trace) -> Link:
+def open_link(device: usb.core.Device, trace: Trace, policy: FramePolicy) -> Link:
     """Take the interface from spi-ch341 (if bound) and claim it for us.
 
-    Every outgoing packet passes the read-only OutgoingGuard first; there is
-    no way to open a link without it.
+    Every outgoing packet passes an OutgoingGuard with policy first; there is
+    no way to open a link without one, and the caller has to name the policy.
 
     The kernel driver is not re-attached on close; unplugging the programmer
     restores the normal state.
@@ -83,16 +83,21 @@ def open_link(device: usb.core.Device, trace: Trace) -> Link:
         trace("kernel driver detached")
     trace("claiming interface 0")
     usb.util.claim_interface(device, INTERFACE)
-    trace("interface claimed")
-    guard = OutgoingGuard()
+    trace(f"interface claimed, policy: {policy.name}")
+    guard = OutgoingGuard(policy)
 
     def write(data: bytes) -> None:
         guard.check(data)
-        trace(f"OUT {len(data):3d} B: {data[:12].hex(' ').upper()}")
-        written = device.write(ENDPOINT_OUT, data, TIMEOUT_MS)
-        trace(f"OUT done, {written} B")
+        try:
+            trace(f"OUT {len(data):3d} B: {data[:12].hex(' ').upper()}")
+            written = device.write(ENDPOINT_OUT, data, TIMEOUT_MS)
+            trace(f"OUT done, {written} B")
+        except BaseException as error:
+            guard.stop(f"{type(error).__name__}: {error}")
+            raise
         if written != len(data):
             msg = f"USB write sent {written} of {len(data)} bytes"
+            guard.stop(msg)
             raise ProgrammerError(msg)
 
     def read(size: int) -> bytes:
@@ -107,4 +112,4 @@ def open_link(device: usb.core.Device, trace: Trace) -> Link:
         usb.util.dispose_resources(device)
         trace("released")
 
-    return Link(write=write, read=read, close=close)
+    return Link(write=write, read=read, close=close, policy=policy)

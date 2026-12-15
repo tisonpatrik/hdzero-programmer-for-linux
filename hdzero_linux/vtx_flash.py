@@ -1,11 +1,11 @@
-"""Read-only access to the VTX flash, step for step as the official app does it.
+"""Access to the VTX flash, step for step as the official app does it.
 
 The official HDZero Programmer (ch341.py: connect_vtx, flash_read_id,
-flash_read_page) is the reference for every sequence here. This module can
-send only two SPI opcodes, JEDEC ID (0x9F) and READ DATA (0x03), and only the
-three pin states the official app uses, so it has no way to change the flash:
-every erase or program command needs WRITE ENABLE (0x06) first, which it
-cannot send.
+flash_read_page) is the reference for every sequence here. Every link carries
+a FramePolicy that decides which SPI frames may reach the flash. With
+READ_ONLY_POLICY only two opcodes pass, JEDEC ID (0x9F) and READ DATA (0x03),
+so the flash cannot change: every erase or program command needs WRITE ENABLE
+(0x06) first, which that policy refuses. Writing lives in vtx_program.
 """
 
 from collections.abc import Callable
@@ -69,7 +69,7 @@ ALLOWED_CONTROL_PACKETS = frozenset(
 
 
 class UnsafeCommandError(RuntimeError):
-    """A frame would send an SPI opcode outside READ_ONLY_OPCODES."""
+    """A packet or SPI frame is outside the link's FramePolicy."""
 
 
 class ProtocolError(RuntimeError):
@@ -85,7 +85,7 @@ def page_read_frame(address: int) -> bytes:
     )
 
 
-def is_allowed_spi_prefix(frame: bytes) -> bool:
+def is_read_prefix(frame: bytes) -> bool:
     """frame is the start of (or all of) a JEDEC ID read or an aligned page read."""
     if not frame:
         return False
@@ -99,11 +99,28 @@ def is_allowed_spi_prefix(frame: bytes) -> bool:
     )
 
 
-def is_allowed_spi_frame(frame: bytes) -> bool:
+def is_read_frame(frame: bytes) -> bool:
     """Exactly the two frames the official app reads with: JEDEC ID and one page."""
     return frame == JEDEC_ID_FRAME or (
-        len(frame) == len(page_read_frame(0)) and is_allowed_spi_prefix(frame)
+        len(frame) == len(page_read_frame(0)) and is_read_prefix(frame)
     )
+
+
+@dataclass(frozen=True, slots=True)
+class FramePolicy:
+    """Which SPI frames a link may send.
+
+    allows_prefix judges a frame while its packets go out (the start of an
+    allowed frame passes); allows_frame judges a whole frame before anything
+    of it is sent.
+    """
+
+    name: str
+    allows_prefix: Callable[[bytes], bool]
+    allows_frame: Callable[[bytes], bool]
+
+
+READ_ONLY_POLICY = FramePolicy("read-only", is_read_prefix, is_read_frame)
 
 
 class OutgoingGuard:
@@ -111,17 +128,28 @@ class OutgoingGuard:
 
     Outside a chip select it passes only the three official pin states, the two
     SetStream modes, the chip-select packet and chip-select release. Inside one,
-    only SPI stream packets that keep the frame the start of an allowed frame,
-    so a forbidden opcode is refused before its packet leaves. Releasing the
-    chip select is always allowed. Nothing longer than one USB packet passes.
+    only SPI stream packets that keep the frame the start of a frame the policy
+    allows, so a forbidden opcode is refused before its packet leaves.
+    Releasing the chip select is always allowed. Nothing longer than one USB
+    packet passes. Once the transport reports a failed write, nothing passes
+    at all: the chip's state is unknown then, and only a replug resets it.
     """
 
-    __slots__ = ("_frame",)
+    __slots__ = ("_frame", "_stopped", "policy")
 
-    def __init__(self) -> None:
+    def __init__(self, policy: FramePolicy) -> None:
+        self.policy = policy
         self._frame: bytes | None = None
+        self._stopped: str | None = None
+
+    def stop(self, reason: str) -> None:
+        """Refuse every packet from now on; the transport calls this when a write fails."""
+        self._stopped = reason
 
     def check(self, packet: bytes) -> None:
+        if self._stopped is not None:
+            msg = f"nothing more is sent after a failed USB write ({self._stopped})"
+            raise UnsafeCommandError(msg)
         if len(packet) > PACKET_LENGTH:
             msg = f"refusing a {len(packet)}-byte write; one USB packet is at most {PACKET_LENGTH}"
             raise UnsafeCommandError(msg)
@@ -139,9 +167,10 @@ class OutgoingGuard:
             msg = f"refusing packet {packet[:12].hex(' ').upper()} while chip select is low"
             raise UnsafeCommandError(msg)
         frame = self._frame + decode_spi_response(packet[1:], msb_first=MSB_FIRST)
-        if not is_allowed_spi_prefix(frame):
+        if not self.policy.allows_prefix(frame):
             msg = (
-                f"refusing SPI frame {frame[:8].hex(' ').upper()} ({len(frame)} bytes)"
+                f"{self.policy.name} link refuses SPI frame"
+                f" {frame[:8].hex(' ').upper()} ({len(frame)} bytes)"
             )
             raise UnsafeCommandError(msg)
         self._frame = frame
@@ -152,18 +181,23 @@ class Link:
     """Packet transport to the programmer: real USB or the simulator.
 
     write sends one USB packet of at most 32 bytes, read returns one IN packet.
+    policy is the one its OutgoingGuard enforces.
     """
 
     write: Callable[[bytes], None]
     read: Callable[[int], bytes]
     close: Callable[[], None]
+    policy: FramePolicy
 
 
 def spi_transfer(link: Link, frame: bytes) -> bytes:
-    """One full-duplex SPI transfer framed exactly like flash_read_id/flash_read_page."""
-    if not is_allowed_spi_frame(frame):
+    """One full-duplex SPI transfer framed like every SPI call in the official ch341.py.
+
+    The whole frame is checked against the link's policy before anything is sent.
+    """
+    if not link.policy.allows_frame(frame):
         opcode = f"0x{frame[0]:02X}" if frame else "none"
-        msg = f"refusing SPI frame with opcode {opcode} ({len(frame)} bytes); this tool only reads"
+        msg = f"{link.policy.name} link refuses SPI frame with opcode {opcode} ({len(frame)} bytes)"
         raise UnsafeCommandError(msg)
     packets = split_usb_packets(spi_stream_packets(frame, msb_first=MSB_FIRST))
     link.write(set_stream_packet(STREAM_BEFORE_TRANSFER))

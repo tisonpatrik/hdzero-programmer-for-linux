@@ -1,0 +1,11 @@
+# HDZero VTX Programmer: WCH CH341 in EPP/MEM/I2C mode (USB 1a86:5512).
+#
+# Gives the user logged in at the local seat read/write access to the
+# programmer, so the Linux tools run without sudo. Numbered below 73 so the
+# uaccess tag is applied by systemd-logind (73-seat-late.rules).
+#
+# Install:
+#   sudo install -m 0644 packaging/70-hdzero-programmer.rules /etc/udev/rules.d/
+#   sudo udevadm control --reload-rules
+# then unplug and replug the programmer.
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="1a86", ATTR{idProduct}=="5512", TAG+="uaccess"

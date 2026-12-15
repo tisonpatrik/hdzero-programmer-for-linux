@@ -16,3 +16,5 @@ radio_releases
 .venv/
 .cache/
 .ruff_cache/
+backups/
+logs/

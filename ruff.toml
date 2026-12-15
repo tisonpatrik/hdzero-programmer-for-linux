@@ -1,0 +1,170 @@
+# Target Python version. Ensures that tools like 'pyupgrade' (UP) suggest
+# the most modern and idiomatic syntax available for this specific version.
+target-version = "py314"
+
+# Enable preview rules. This is crucial for performance and modernization,
+# as many advanced 'refurb' (FURB) and 'perflint' (PERF) rules are currently in preview.
+preview = true
+
+# Files inherited unchanged from upstream hd-zero/hdzero-programmer. We keep them
+# byte-identical so upstream merges stay clean; the strict rules apply only to code
+# we maintain. Remove a file from this list (and from [tool.ty.src] exclude in
+# pyproject.toml) once we take over its maintenance.
+extend-exclude = [
+    "ch341.py",
+    "download.py",
+    "frame_event_vrx.py",
+    "frame_monitor.py",
+    "frame_programmer.py",
+    "frame_radio.py",
+    "frame_statusbar.py",
+    "frame_vtx.py",
+    "global_var.py",
+    "hdzero_programmer.py",
+    "icon32.py",
+    "icon_convert.py",
+    "main_window.py",
+    "parse_file.py",
+    "program_radio.py",
+]
+
+[lint]
+# The 'select' list defines which rule sets are actively enforced.
+select = [
+    # pycodestyle (E, W): Catches fundamental syntax and PEP8 styling issues
+    # not covered by the formatter.
+    "E",
+    "W",
+
+    # Pyflakes (F): Essential logical errors (e.g., unused imports, undefined variables).
+    # Keeps the codebase clean of dead code.
+    "F",
+
+    # flake8-annotations (ANN): Makes function boundaries explicitly typed and rejects
+    # dynamic Any annotations.
+    "ANN",
+
+    # flake8-blind-except (BLE): Rejects broad exception handlers that hide the
+    # boundary or failure actually being handled.
+    "BLE",
+
+    # flake8-bugbear (B): Detects common bugs, design problems, and highly
+    # error-prone constructs that basic linters miss (e.g., mutable default arguments).
+    "B",
+
+    # isort (I): Keeps imports deterministic without a second formatting tool.
+    "I",
+
+    # pyupgrade (UP): Automatically upgrades syntax to modern Python idioms
+    # (e.g., modern type hints, super() calls). Eliminates legacy code.
+    "UP",
+
+    # flake8-simplify (SIM): Enforces simpler, more readable code structures
+    # (e.g., merging multiple isinstance calls, better dict lookups).
+    "SIM",
+
+    # mccabe (C90): Enforces cyclomatic complexity limits. Crucial for keeping
+    # functions linear and understandable.
+    "C90",
+
+    # perflint (PERF): Prevents performance anti-patterns (e.g., inefficient dictionary
+    # iteration, unnecessary list casting). Aligns well with DoD principles.
+    "PERF",
+
+    # refurb (FURB): Suggests more efficient or modern standard library features.
+    # Highly performance-oriented.
+    "FURB",
+
+    # flake8-return (RET): Enforces early returns. This is the primary defense
+    # against "arrow code" (deeply nested if-statements).
+    "RET",
+
+    # Pylint (PL): Comprehensive static analysis. We use it here mostly to enforce
+    # strict structural limits (preventing mega-functions and mega-files).
+    "PL",
+
+    # Ruff-specific rules (RUF): Highly optimized, Ruff-exclusive checks that
+    # catch modern edge cases and enforce strict typing habits.
+    "RUF",
+
+    # pygrep-hooks (PGH): Rejects blanket diagnostic suppressions.
+    "PGH",
+
+    # flake8-pytest-style: Require precise broad exception matches and
+    # independently diagnosable assertions without enabling the full PT family.
+    "pytest-raises-too-broad",
+    "pytest-composite-assertion",
+
+    # flake8-tidy-imports (TID): Enforces clean, absolute, and predictable import paths.
+    # Prevents "from . import module" spaghetti, making refactoring and searching much easier.
+    "TID",
+]
+
+# The 'ignore' list explicitly disables rules that conflict with our architectural
+# goals or readability standards.
+ignore = [
+    # E501: Line too long. We rely on the Ruff formatter to handle line wrapping,
+    # so we don't need the linter to yell about it.
+    "line-too-long",
+
+    # PLR2004: Magic value comparison. In Data-Oriented Design and low-level math,
+    # numbers are sometimes just numbers (e.g., strides, offsets, bitmasks).
+    # Forcing a named constant for every mathematical integer is counterproductive.
+    "magic-value-comparison",
+
+    # SIM108: Use ternary operator instead of if-else block.
+    # Standard if-else blocks are often much easier to read than dense, one-line ternaries.
+    "if-else-assignment-to-same-variable",
+]
+
+[lint.mccabe]
+# Cyclomatic complexity measures the number of linearly independent paths through a program.
+# A limit of 10 forces you to extract logic into smaller, testable, and focused functions.
+max-complexity = 10
+
+[lint.pylint]
+# Hard limits to prevent "mega-functions" and unreadable spaghetti code.
+
+# Max 6 arguments per function. If you need more, you should probably pass a structured
+# data object (dataclass/struct) to maintain cache locality and group related data (DoD).
+max-args = 6
+
+# Max 12 branch paths (if/elif/else/for/while) per function.
+# Keeps the execution flow predictable and CPU branch prediction friendly.
+max-branches = 12
+
+# Max 15 local variables. Forces you to break down massive functions that try
+# to hold too much state in memory at once.
+max-locals = 15
+
+# Max 6 return statements. While early returns are good, too many exit points
+# make a function's lifecycle impossible to track.
+max-returns = 6
+
+# Max 50 statements per function. The ultimate anti-mega-function rule.
+# Functions should do one thing and fit entirely on your screen.
+max-statements = 50
+
+# Max 3 nested blocks (e.g., if inside a for inside a for).
+# This strictly forbids "arrow code" (>). Use early returns or extract functions instead.
+max-nested-blocks = 3
+
+[format]
+# Standard formatting rules for consistency.
+quote-style = "double"
+indent-style = "space"
+skip-magic-trailing-comma = false
+line-ending = "auto"
+
+[lint.flake8-tidy-imports]
+# Ban all relative imports (e.g., 'from . import module' or 'from .. import module').
+# Forces developers to use absolute, fully qualified paths (e.g., 'from src.module import function'),
+# which makes the origin of the module completely transparent and prevents circular import headaches.
+ban-relative-imports = "all"
+
+[lint.flake8-tidy-imports.banned-api]
+"abc".msg = "Use procedural functions and passive data containers; abstract classes are forbidden."
+"typing.Any".msg = "Use an explicit named boundary type; Any is forbidden."
+"typing.Protocol".msg = "Use direct typed function contracts; Protocol-based polymorphism is forbidden."
+"typing_extensions.Any".msg = "Use an explicit named boundary type; Any is forbidden."
+"typing_extensions.Protocol".msg = "Use direct typed function contracts; Protocol-based polymorphism is forbidden."
